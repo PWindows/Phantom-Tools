@@ -1,0 +1,26 @@
+{
+  "Php": {
+    "Uri": "https://downloads.php.net/~windows/releases/archives/php-8.4.29-nts-Win32-vs17-x64.zip",
+    "Sha256": "ed349675f2a8d34dd19867285465ee594e24157c4969c1fe7538366892f0eaa6"
+  },
+  "Nginx": {
+    "Uri": "https://nginx.org/download/nginx-1.31.11.zip",
+    "Sha256": "1913c83d49159b2624106da6337095d34d835056ce585b91dd3aa76178f16538"
+  },
+  "Node": {
+    "Uri": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.7z",
+    "Sha256": "4b537a99cf220926eb635672a387e2f999dff7209edc194eae7142789d528eeb"
+  },
+  "Composer": {
+    "Uri": "https://getcomposer.org/download/2.11.4/composer.phar",
+    "Sha256": "564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de"
+  },
+  "Yarn": {
+    "Uri": "https://github.com/yarnpkg/yarn/releases/download/v1.22.22/yarn-v1.22.22.tar.gz",
+    "Sha256": "88268464199d1611fcf73ce9c0a6c4d44c7d5363682720d8506f6508addf36a0"
+  },
+  "VcRuntime": {
+    "Uri": "https://download.visualstudio.microsoft.com/download/pr/c1bd4f2c-3672-468e-8480-7ed419dbb641/90E48ADE404E4576D023ABFA374F323555F233982A8805EA9AC63DCA9491A16B/VC_redist.x64.exe",
+    "Sha256": "90E48ADE404E4576D023ABFA374F323555F233982A8805EA9AC63DCA9491A16B"
+  }
+}
