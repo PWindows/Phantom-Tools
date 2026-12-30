@@ -104,12 +104,33 @@ function Wait-PhantomSSH([string]$StateRoot) {
     throw "Pinned SSH connection was unavailable. $($result.Error)"
 }
 
+function Wait-PhantomCloudInit($connection) {
+    $ready = Invoke-WingsSSH $connection 'sudo -n cloud-init status --wait --format json' -Timeout 900
+    if ($ready.Code -eq 2) {
+        # The original NoCloud seed supplied a valid pinned host key alongside an
+        # empty ssh_genkeytypes list. Noble reports this one schema warning.
+        $info = $ready.Text | ConvertFrom-Json
+        $warnings = @($info.recoverable_errors.WARNING)
+        if ($info.status -ne 'done' -or $info.datasource -ne 'nocloud' -or $info.errors.Count -or
+            @($info.recoverable_errors.PSObject.Properties).Count -ne 1 -or $warnings.Count -ne 1 -or
+            $warnings[0] -notlike 'cloud-config failed schema validation!*') {
+            throw 'Unexpected cloud-init warnings. Inspect cloud-init status --long.'
+        }
+        # Validate a private temporary copy without that one obsolete setting.
+        # SSH has already verified the actual host key against the local pin.
+        $check = Invoke-WingsSSH $connection 'sudo -n bash -ec ''umask 077; tmp=$(mktemp); trap "rm -f -- $tmp" EXIT; src=/var/lib/cloud/instance/cloud-config.txt; grep -Fxq "ssh_genkeytypes: []" "$src"; sed "/^ssh_genkeytypes: \[\]$/d" "$src" > "$tmp"; cloud-init schema --config-file "$tmp" >/dev/null 2>&1'''
+        if ($check.Code) { throw 'Unrecognized cloud-init schema failure. Inspect the guest before retrying.' }
+        Write-Warning 'Verified the legacy seed with its obsolete empty SSH key list omitted.'
+    } else {
+        Assert-WingsCommand $ready 'Guest cloud-init'
+    }
+}
+
 function Install-PhantomGuest([string]$StateRoot) {
     Invoke-PhantomHost Verify $StateRoot
     Wait-PhantomSSH $StateRoot
     $connection = Get-WingsConnection $StateRoot
-    $ready = Invoke-WingsSSH $connection 'sudo -n cloud-init status --wait' -Timeout 900
-    Assert-WingsCommand $ready 'Guest cloud-init'
+    Wait-PhantomCloudInit $connection
     $temp = Invoke-WingsSSH $connection 'mktemp -d /tmp/phantom-guest.XXXXXXXX'
     Assert-WingsCommand $temp 'Create guest staging directory'
     if ($temp.Text -cnotmatch '^/tmp/phantom-guest\.[A-Za-z0-9]{8}$') { throw 'Unexpected guest staging path.' }

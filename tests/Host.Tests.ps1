@@ -1,6 +1,41 @@
 BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\HyperV.psm1" -Force
     Import-Module "$PSScriptRoot\..\modules\Networking.psm1" -Force
+    Import-Module "$PSScriptRoot\..\modules\Wings.psm1" -Force
+}
+Describe 'Windows VHDX conversion' {
+    It 'materializes a sparse fixture without changing its bytes' {
+        $path = Join-Path $TestDrive 'converted.vhdx'
+        [IO.File]::WriteAllText($path,'test fixture')
+        $hash = (Get-FileHash $path).Hash
+        fsutil.exe sparse setflag $path | Out-Null
+        $LASTEXITCODE | Should -Be 0
+        $result = & (Get-Module HyperV) { param($file) ConvertTo-PhantomDiskFile $file } $path
+        $result | Should -Not -Be $path
+        (Get-FileHash $result).Hash | Should -Be $hash
+        ([IO.File]::GetAttributes($result) -band [IO.FileAttributes]::SparseFile) | Should -Be 0
+        Test-Path $path | Should -BeFalse
+    }
+}
+Describe 'NoCloud boot checks' {
+    It 'accepts a clean boot and rejects unrelated warnings and fatal errors' {
+        InModuleScope Wings {
+            Mock Invoke-WingsSSH { @{Code=0} }
+            { Wait-PhantomCloudInit @{} } | Should -Not -Throw
+            Mock Invoke-WingsSSH { @{Code=2;Text='{"status":"done","datasource":"nocloud","errors":[],"recoverable_errors":{"WARNING":["unexpected"]}}'} }
+            { Wait-PhantomCloudInit @{} } | Should -Throw '*Unexpected cloud-init*'
+            Mock Invoke-WingsSSH { @{Code=1;Error='failure'} }
+            { Wait-PhantomCloudInit @{} } | Should -Throw '*Guest cloud-init failed*'
+        }
+    }
+    It 'refuses a schema warning unless the legacy seed passes independent verification' {
+        InModuleScope Wings {
+            Mock Invoke-WingsSSH { @{Code=2;Text='{"status":"done","datasource":"nocloud","errors":[],"recoverable_errors":{"WARNING":["cloud-config failed schema validation!"]}}'} }
+            { Wait-PhantomCloudInit @{} } | Should -Throw '*Unrecognized cloud-init*'
+            Mock Invoke-WingsSSH { @{Code=0} } -ParameterFilter { $Command -like 'sudo -n bash *' }
+            { Wait-PhantomCloudInit @{} -WarningAction SilentlyContinue } | Should -Not -Throw
+        }
+    }
 }
 Describe 'Internal switch selection' {
     It 'ignores default and IPv6 routes' {

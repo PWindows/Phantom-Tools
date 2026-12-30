@@ -33,7 +33,7 @@ ssh_pwauth: false
 ssh_authorized_keys:
   - $client
 ssh_deletekeys: true
-ssh_genkeytypes: []
+
 ssh_keys:
   ed25519_private: |
 $private

@@ -81,8 +81,31 @@ function New-PhantomSystemDisk($StateRoot,$Path) {
     $temp = "$Path.$([guid]::NewGuid()).vhdx"
     & $exe[0].FullName convert -f qcow2 -O vhdx -o subformat=dynamic $image $temp
     if ($LASTEXITCODE) { throw 'Ubuntu conversion failed.' }
+    $temp = ConvertTo-PhantomDiskFile $temp
     Resize-VHD -Path $temp -SizeBytes 40GB
     [IO.File]::Move($temp,$Path)
+}
+
+function ConvertTo-PhantomDiskFile([string]$temp) {
+    # Only used on the newly converted, temporary VHDX.
+    # qemu can mark the NTFS file sparse. Hyper-V rejects this even for dynamic VHDX.
+    if ([IO.File]::GetAttributes($temp) -band [IO.FileAttributes]::SparseFile) {
+        $flat = Join-Path (Split-Path $temp) "$([guid]::NewGuid()).vhdx"
+        $source = [IO.File]::OpenRead($temp)
+        try {
+            $dest = [IO.File]::Open($flat,'CreateNew','Write','None')
+            try { $source.CopyTo($dest,1MB); $dest.Flush($true) } finally { $dest.Dispose() }
+        } finally { $source.Dispose() }
+        if ((Get-FileHash -LiteralPath $temp).Hash -ne (Get-FileHash -LiteralPath $flat).Hash) {
+            throw 'System VHDX copy verification failed.'
+        }
+        [IO.File]::Delete($temp)
+        $temp = $flat
+    }
+    if ([IO.File]::GetAttributes($temp) -band [IO.FileAttributes]'SparseFile,Compressed,Encrypted') {
+        throw 'Choose an uncompressed, unencrypted local volume for Hyper-V.'
+    }
+    $temp
 }
 
 function Assert-PhantomResources($Directory) {
