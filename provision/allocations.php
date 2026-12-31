@@ -2,11 +2,12 @@
 declare(strict_types=1);
 
 // The caller must independently verify the stock Paper YAML before invoking this helper.
-if (PHP_SAPI !== 'cli' || $argc !== 5) {
-    fwrite(STDERR, "Usage: php allocations.php panelRoot nodeUuid guestIp verifiedEggFilePath\n");
+if (PHP_SAPI !== 'cli' || !in_array($argc, [5, 6], true) || !in_array($argv[5] ?? '6144', ['2048', '6144'], true)) {
+    fwrite(STDERR, "Usage: php allocations.php panelRoot nodeUuid guestIp verifiedEggFilePath [gameMiB]\n");
     exit(2);
 }
 [$script, $root, $uuid, $ip, $eggPath] = $argv;
+$budget = (int) ($argv[5] ?? 6144);
 $paperUuid = '5da37ef6-58da-4169-90a6-e683e1721247';
 try {
     if (!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iD', $uuid)
@@ -33,11 +34,19 @@ try {
     $parsed = $importer->parse($content, App\Enums\EggFormat::YAML);
     if (($parsed['uuid'] ?? null) !== $paperUuid) throw new RuntimeException('Paper egg UUID does not match.');
     $connection = $app->make(Illuminate\Database\ConnectionInterface::class);
-    $connection->transaction(function () use ($app, $importer, $content, $uuid, $ip, $paperUuid) {
+    $connection->transaction(function () use ($app, $importer, $content, $uuid, $ip, $paperUuid, $budget) {
         $nodes = App\Models\Node::query()->where('uuid', $uuid)->get();
         if ($nodes->count() !== 1) throw new RuntimeException('Node UUID must identify exactly one node.');
         $node = $nodes->first();
         if ($node->public || $node->scheme !== 'http' || $node->daemon_connect !== 8080 || $node->daemon_listen !== 8080 || $node->daemon_sftp !== 2022 || $node->fqdn !== $ip) throw new RuntimeException('Node address does not match guest IP.');
+        if ($node->memory !== $budget) {
+            if ($node->memory !== 6144 || $budget !== 2048 || $node->memory_overallocate !== 0
+                || $node->servers()->sum('memory') > $budget) {
+                throw new RuntimeException('Incompatible Panel capacity or existing server requests.');
+            }
+            $node->memory = $budget;
+            $node->saveOrFail();
+        }
         $missing = [];
         foreach ([25565, 25566] as $port) {
             $matches = App\Models\Allocation::query()->where('ip', $ip)->where('port', $port)->get();

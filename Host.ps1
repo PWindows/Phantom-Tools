@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet('Enable','Provision','Start','Stop','Firewall','Verify')][string]$Action)
+param([Parameter(Mandatory)][ValidateSet('Enable','Provision','Start','Stop','Firewall','Verify','Replace','DetachSeed','Compact','Retire')][string]$Action)
 $ErrorActionPreference='Stop'
 $state = "$env:ProgramData\Phantom-Tools"
 Import-Module "$PSScriptRoot\modules\Common.psm1"
@@ -8,6 +8,10 @@ try {
     Import-Module "$PSScriptRoot\modules\HyperV.psm1"
     $plan=Get-PhantomLayout $state
     switch ($Action) {
+        Replace { Switch-MembraneDisk $state }
+        DetachSeed { Disconnect-MembraneSeed $state }
+        Compact { Optimize-PhantomDisks $state }
+        Retire { Remove-PreviousSystemDisk $state }
         Enable { Enable-PhantomHyperV -StateRoot $state }
         Provision { Install-PhantomVM -StateRoot $state -InstallRoot $plan.InstallRoot }
         Verify { $null=Get-PhantomVM -StateRoot $state }

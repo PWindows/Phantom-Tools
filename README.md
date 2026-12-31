@@ -1,8 +1,27 @@
 # Phantom Tools
 
-Run Phantom Panel on Windows and a private Pelican Wings node in one Ubuntu 24.04 Hyper-V VM. The Windows launcher starts only on demand. Each game runs in a Docker Engine container in the VM.
+Run Phantom Panel on Windows with a private Pelican Wings node in a Generation 2 Hyper-V VM. Use a signed Debian 13 Membrane image or the legacy Ubuntu 24.04 installation path. Each game runs in its own Docker container.
 
-**Pilot status.** The Windows launcher has been exercised with a disposable Panel, including both Laravel heartbeats, duplicate start, CGI recovery and shutdown. The full Fresh build, VM boot, authenticated guest traffic, firewall isolation and two-server game tests still need acceptance on a suitable host. See [Acceptance and rollback](docs/Acceptance.md).
+**Pilot status.** Validate each image and host before deployment. See [Acceptance and rollback](docs/Acceptance.md).
+
+## Signed Membrane images
+
+Install GnuPG and OpenSSH. Import the reviewed public key and obtain the full signer fingerprint and manifest SHA-256 through a trusted channel. Keep the signed manifest, detached signature, inventory and compressed VHDX together in a private directory. Supply the image selection on the first installation, including when starting with just the Panel stage.
+
+```powershell
+$image = @{
+    ImageDirectory = 'D:\Releases\Membrane'
+    ManifestSha256 = $approvedHash
+    SignerFingerprint = $trustedFingerprint
+    MemoryProfile = 'Dynamic'
+}
+.\Install-Phantom.ps1 -Mode Existing @image -WhatIf
+.\Install-Phantom.ps1 -Mode Existing @image
+```
+
+Use `-Resume` without additional image parameters. Static memory defaults to 8 GiB with a 6144 MiB game budget. Dynamic memory uses a 2 GiB minimum, 4 GiB startup, 8 GiB maximum and a fixed 2048 MiB game budget. Allow for Wings overhead and native memory when choosing each game's allocation and heap.
+
+For an existing Ubuntu node, drain games, verify independent world backups and record the UUID of the mounted game filesystem. Keep the Panel running. Use `.\Switch-PhantomImage.ps1 @image -VolumeUuid $gameUuid` with the verified UUID. Resume an interrupted switch with `.\Switch-PhantomImage.ps1 -Resume`. The switch preserves the data disk, replaces the system disk, enrolls a separate guest identity and removes the seed drive. Verify the world, backups, networking and a seedless reboot before using the irreversible `-RetirePreviousDisk` switch. Keep the recovery files private.
 
 ## Existing installation
 
@@ -35,9 +54,9 @@ Open [the local Panel](http://127.0.0.1:18080). Readiness requires HTTP 200 from
 
 A full `-Mode Existing` run also advances through the remaining stages. To advance one stage at a time, combine `-Resume` with `-Stage HyperV`, `VM`, `Integration` or `Validate` in order. Windows requests elevation for host operations. If Hyper-V requires a reboot, save work, restart Windows manually, then run `-Resume` again. No automatic boot or sign-in task is installed.
 
-The VM uses four vCPUs, 8 GiB static memory, Generation 2 Secure Boot and dynamic 40 GiB system and 128 GiB data disks. The default root is `D:\Phantom` when D exists and `C:\Phantom` otherwise. Use `-InstallRoot` on the first install to change this. The VM checks for 10 GiB available memory and at least 20 GiB free on the disk volume. Those are startup safeguards. Monitor actual free space as dynamic disks and images grow. The default node advertises 32 GiB of game storage, 6144 MiB RAM and 350% CPU.
+The VM uses four vCPUs, Generation 2 Secure Boot and dynamic 40 GiB system and 128 GiB data disks. The default root is `D:\Phantom` when D exists and `C:\Phantom` otherwise. Use `-InstallRoot` on the first install to change this. Monitor free space as disks and images grow. The default node advertises 32 GiB of game storage and 350% CPU.
 
-The installer verifies Ubuntu's [signed image manifest](https://cloud-images.ubuntu.com/noble/current/), checks the conversion tool against its release digest, and pins the VM's SSH host key before sending credentials. Git for Windows, GnuPG and OpenSSH are required. Cloud-init uses 1.1.1.1 and 9.9.9.9 for DNS. Keep the CIDATA seed and all keys private.
+Without an image selection the installer verifies Ubuntu's [signed image manifest](https://cloud-images.ubuntu.com/noble/current/) and checks the conversion tool against its release digest. Both installation paths pin the VM's SSH host key before sending credentials. Keep the CIDATA seed and all keys private.
 
 The internal switch uses 192.168.247.0/28 by default, with .1 for the host and .2 for the guest. The installer checks for collisions and records the selected addresses in `node.json`. It refuses incompatible existing WinNAT networks. See [Microsoft's NAT guidance](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/setup-nat-network). No port forwarding is required.
 

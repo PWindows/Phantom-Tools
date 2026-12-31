@@ -1,5 +1,6 @@
 Import-Module (Join-Path $PSScriptRoot 'Common.psm1')
 $ErrorActionPreference = 'Stop'
+Import-Module "$PSScriptRoot\Membrane.psm1"
 
 # ProcessStartInfo.Arguments on .NET Framework requires Windows argv quoting.
 function ConvertTo-WingsArgument([string]$Value) {
@@ -7,7 +8,7 @@ function ConvertTo-WingsArgument([string]$Value) {
 }
 
 function Invoke-PhantomHost {
-    param([ValidateSet('Enable','Provision','Start','Stop','Firewall','Verify')][string]$Action,[string]$StateRoot)
+    param([ValidateSet('Enable','Provision','Start','Stop','Firewall','Verify','Replace','DetachSeed','Compact','Retire')][string]$Action,[string]$StateRoot)
     if ([IO.Path]::GetFullPath($StateRoot).TrimEnd('\') -ne "$env:ProgramData\Phantom-Tools") {
         throw 'Host.ps1 requires the protected ProgramData state root.'
     }
@@ -39,6 +40,7 @@ function Get-WingsConnection([string]$StateRoot) {
             throw 'Invalid recorded IPv4 address.'
         }
     }
+    $StateRoot=Get-PhantomIdentityRoot $StateRoot $node
     $pin = (Join-Path $StateRoot 'known_hosts').Replace('\','/')
     $identity = Join-Path $StateRoot 'id_ed25519'
     $hostPublic = [IO.File]::ReadAllText((Join-Path $StateRoot 'guest_ed25519.pub')).Trim()
@@ -48,7 +50,7 @@ function Get-WingsConnection([string]$StateRoot) {
     }
     [pscustomobject]@{
         Node = $node
-        Target = "ubuntu@$($node.Guest)"
+        Target = if ($node.Image) {"phantom@$($node.Guest)"} else {"ubuntu@$($node.Guest)"}
         Options = @('-F','NUL','-i',$identity,'-o','IdentitiesOnly=yes','-o','BatchMode=yes',
                     '-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=NUL',
                     '-o',('UserKnownHostsFile="' + $pin + '"'),'-o','HostKeyAlgorithms=ssh-ed25519',
@@ -130,6 +132,36 @@ function Install-PhantomGuest([string]$StateRoot) {
     Invoke-PhantomHost Verify $StateRoot
     Wait-PhantomSSH $StateRoot
     $connection = Get-WingsConnection $StateRoot
+    $node=$connection.Node
+    if ($node.Image) {
+        $manifest=Get-MembraneRelease $StateRoot $node.Image
+        $profile=Get-PhantomMemoryProfile $node.MemoryProfile
+        if (!$node.SeedDetached) {Wait-PhantomCloudInit $connection}
+        if ($node.VolumeUuid -and $node.VolumeUuid -cnotmatch '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') {throw 'Invalid saved volume UUID.'}
+        $cmd="sudo -n bash /usr/local/lib/phantom-tools/guest/activate.sh $($node.Gateway) $($node.Guest) hyperv-scsi0-lun1 $($manifest.version) $($profile.GameMiB) $($manifest.wingsSha256) $($node.VolumeUuid)"
+        $setup=Invoke-WingsSSH $connection $cmd -Timeout 900
+        Assert-WingsCommand $setup 'Membrane activation'
+        $uuid=Invoke-WingsSSH $connection 'sudo -n cat /etc/phantom-tools/volume-uuid'
+        Assert-WingsCommand $uuid 'Read volume identity'
+        if ($uuid.Text -cnotmatch '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' -or ($node.VolumeUuid -and $node.VolumeUuid -ne $uuid.Text)) {throw 'Wrong game volume.'}
+        if (!$node.SeedDetached) {
+            $node | Add-Member NoteProperty VolumeUuid $uuid.Text -Force
+            Write-PhantomJson "$StateRoot\node.json" $node
+            $prepare=Invoke-WingsSSH $connection 'sudo -n bash -ec ''test -s /etc/netplan/50-cloud-init.yaml; test -z "$(docker ps -q)"; touch /etc/cloud/cloud-init.disabled; sync'''
+            Assert-WingsCommand $prepare 'Seed retirement preflight'
+            Invoke-PhantomHost DetachSeed $StateRoot
+            Wait-PhantomSSH $StateRoot
+            $connection=Get-WingsConnection $StateRoot
+        }
+        $deadline=[datetime]::UtcNow.AddMinutes(2)
+        do {
+            $check=Invoke-WingsSSH $connection 'sudo -n python3 -IB /usr/local/lib/phantom-tools/guest/membrane.py check && systemctl is-active --quiet docker'
+            if (!$check.Code) {break}
+            Start-Sleep -Seconds 3
+        } while ([datetime]::UtcNow -lt $deadline)
+        Assert-WingsCommand $check 'Seedless boot and runtime check'
+        return
+    }
     Wait-PhantomCloudInit $connection
     $temp = Invoke-WingsSSH $connection 'mktemp -d /tmp/phantom-guest.XXXXXXXX'
     Assert-WingsCommand $temp 'Create guest staging directory'
@@ -171,4 +203,4 @@ function Send-PhantomConfig([string]$StateRoot,[guid]$Uuid,[string]$ConfigJson) 
     if ($result.Code) { throw "Guest node configuration import failed (exit $($result.Code))." }
 }
 
-Export-ModuleMember -Function Invoke-PhantomHost,Install-PhantomGuest,Stop-PhantomGames,Get-WingsStatus,Wait-PhantomSSH,Send-PhantomConfig
+Export-ModuleMember -Function Invoke-PhantomHost,Install-PhantomGuest,Stop-PhantomGames,Get-WingsStatus,Wait-PhantomSSH,Send-PhantomConfig,Get-WingsConnection,Invoke-WingsSSH

@@ -1,6 +1,7 @@
 $ErrorActionPreference='Stop'
 Import-Module "$PSScriptRoot\Common.psm1"
 Import-Module "$PSScriptRoot\Wings.psm1"
+Import-Module "$PSScriptRoot\Membrane.psm1"
 function Get-PhantomNodeList($Php) {
     $raw=& $Php artisan p:node:list --format=json --no-ansi
     if ($LASTEXITCODE) { throw 'Cannot list Panel nodes.' }
@@ -21,6 +22,7 @@ function Get-PhantomPaper($StateRoot) {
 function Register-PhantomNode($Layout,$StateRoot) {
     if (Test-PhantomAdmin) { throw 'Run Panel registration without elevation.' }
     $node=Read-PhantomJson "$StateRoot\node.json"
+    $budget=(Get-PhantomMemoryProfile $node.MemoryProfile).GameMiB
     $php="$($Layout.LocalRoot)\php\php.exe"
     $egg=Get-PhantomPaper $StateRoot
     $identity="$StateRoot\registration.json"
@@ -33,7 +35,7 @@ function Register-PhantomNode($Layout,$StateRoot) {
         $match=@($list | Where-Object { $_.name -eq $name -or ([uri]$_.host).Host -eq $node.Guest })
         if (!$saved) {
             if ($match.Count) { throw 'Unrecorded node name or address collision. Refusing adoption.' }
-            & $php artisan p:node:make --no-interaction "--name=$name" --description=Private-Hyper-V "--fqdn=$($node.Guest)" --public=0 --scheme=http --proxy=0 --maintenance=0 --maxMemory=6144 --overallocateMemory=0 --maxDisk=32768 --overallocateDisk=0 --maxCpu=350 --overallocateCpu=0 --uploadSize=100 --daemonListeningPort=8080 --daemonConnectingPort=8080 --daemonSFTPPort=2022 "--daemonSFTPAlias=$($node.Guest)" --daemonBase=/var/lib/pelican/volumes
+            & $php artisan p:node:make --no-interaction "--name=$name" --description=Private-Hyper-V "--fqdn=$($node.Guest)" --public=0 --scheme=http --proxy=0 --maintenance=0 "--maxMemory=$budget" --overallocateMemory=0 --maxDisk=32768 --overallocateDisk=0 --maxCpu=350 --overallocateCpu=0 --uploadSize=100 --daemonListeningPort=8080 --daemonConnectingPort=8080 --daemonSFTPPort=2022 "--daemonSFTPAlias=$($node.Guest)" --daemonBase=/var/lib/pelican/volumes
             if ($LASTEXITCODE) { throw 'Private node creation failed.' }
             $match=@(Get-PhantomNodeList $php | Where-Object { $_.name -eq $name -and $_.host -eq $address })
             if ($match.Count -ne 1 -or $match[0].uuid -in $list.uuid) { throw 'Cannot identify newly created node.' }
@@ -42,7 +44,7 @@ function Register-PhantomNode($Layout,$StateRoot) {
         }
         if ($match.Count -ne 1 -or $match[0].uuid -ne $saved.Uuid -or $match[0].host -ne $address -or $match[0].name -ne $name -or $saved.VmId -ne $node.VmId) { throw 'Node identity or address changed.' }
         $uuid=([guid]$saved.Uuid).ToString()
-        & $php "$PSScriptRoot\..\provision\allocations.php" $Layout.PanelRoot $uuid $node.Guest $egg
+        & $php "$PSScriptRoot\..\provision\allocations.php" $Layout.PanelRoot $uuid $node.Guest $egg $budget
         if ($LASTEXITCODE) { throw 'Allocation reconciliation failed.' }
         $secret=& $php artisan p:node:configuration $uuid --format=json --no-ansi 2>$null
         if ($LASTEXITCODE -or !$secret) { throw 'Node configuration export failed.' }

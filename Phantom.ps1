@@ -6,12 +6,12 @@ param(
 )
 $ErrorActionPreference='Stop'
 $state="$env:ProgramData\Phantom-Tools"
-foreach ($module in 'Common','Diagnostics','Panel','Wings') { Import-Module "$PSScriptRoot\modules\$module.psm1" }
+foreach ($module in 'Common','Diagnostics','Panel','Wings','NodeHealth') { Import-Module "$PSScriptRoot\modules\$module.psm1" }
 $plan=Get-PhantomLayout $state
 $panel=$Target -ne 'VM'
 $vm=$Target -ne 'Panel'
 switch ($Command) {
-    Doctor { Get-PhantomDiagnostics $plan.PanelRoot $plan.LocalRoot $state | ConvertTo-Json -Depth 8; return }
+    Doctor { Get-PhantomDiagnostics $plan.PanelRoot $plan.LocalRoot $state -SkipNodeHealth:(!$vm) | ConvertTo-Json -Depth 8; return }
     Logs {
         if (!(Test-Path "$state\logs")) { 'No managed logs yet.'; return }
         foreach ($file in Get-ChildItem "$state\logs" -Filter '*.log' -File) {
@@ -26,7 +26,20 @@ switch ($Command) {
     Status {
         $result=[ordered]@{}
         if ($panel) { $result.Panel=Get-PanelHealth $plan $state }
-        if ($vm) { $result.VM=Get-WingsStatus $state }
+        if ($vm) {
+            $status = 'Guest SSH unavailable'
+            try {
+                $wingsStatus = Get-WingsStatus $state
+                if ($wingsStatus -cin 'VM not provisioned','Guest identity incomplete or inconsistent. Check install and host logs.' -or
+                    $wingsStatus -cmatch '\AGuest online\. Wings (active|reloading|inactive|failed|activating|deactivating|maintenance|refreshing|unknown)(\. Waiting for Panel)?\z') {
+                    $status = $wingsStatus
+                } elseif ($wingsStatus -clike 'Guest online. Wings *') {
+                    $status = 'Guest online. Wings unknown'
+                }
+            } catch {}
+            $result.VM = $status
+            $result.NodeHealth = Get-PhantomNodeHealth $state
+        }
         $result | ConvertTo-Json -Depth 6
         return
     }

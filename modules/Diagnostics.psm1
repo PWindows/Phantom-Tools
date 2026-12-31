@@ -1,3 +1,5 @@
+Import-Module (Join-Path $PSScriptRoot 'NodeHealth.psm1')
+
 function Get-PhantomPathInfo {
     param([string]$Path, [switch]$Executable)
 
@@ -224,10 +226,11 @@ function Get-PhantomDiagnostics {
     param(
         [Parameter(Mandatory)][string]$PanelRoot,
         [Parameter(Mandatory)][string]$LocalRoot,
-        [Parameter(Mandatory)][string]$StateRoot
+        [Parameter(Mandatory)][string]$StateRoot,
+        [switch]$SkipNodeHealth
     )
 
-    [pscustomobject]@{
+    $result = [ordered]@{
         Host = Get-PhantomHostInfo
         Paths = [pscustomobject]@{
             Panel = Get-PhantomPathInfo $PanelRoot
@@ -247,6 +250,8 @@ function Get-PhantomDiagnostics {
         Ports = @(Get-PhantomPortInfo)
         Network = Get-PhantomNetworkInfo
     }
+    if (!$SkipNodeHealth) { $result.NodeHealth = Get-PhantomNodeHealth $StateRoot }
+    [pscustomobject]$result
 }
 
 Export-ModuleMember -Function Get-PhantomDiagnostics

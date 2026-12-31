@@ -42,6 +42,19 @@ bootcmd:
   - [sh, -c, 'iptables -C INPUT -p tcp --dport 22 ! -s $($Node.Gateway) -j DROP || iptables -I INPUT -p tcp --dport 22 ! -s $($Node.Gateway) -j DROP']
   - [sh, -c, 'ip6tables -C INPUT -p tcp --dport 22 -j DROP || ip6tables -I INPUT -p tcp --dport 22 -j DROP']
 "@
+    $hostname='phantom-node-01'
+    if ($Node.Image) {
+        $hostname='phantom-'+([guid]$Node.VmId).ToString('N').Substring(0,12)
+        $account=@"
+users:
+  - name: phantom
+    lock_passwd: true
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - $client
+"@
+        $user=$user -replace '(?m)^ssh_authorized_keys:\r?\n  - [^\r\n]+',$account
+    }
     $network = @"
 version: 2
 ethernets:
@@ -61,7 +74,7 @@ ethernets:
 "@
     [IO.File]::WriteAllText("$dir\user-data", $user.Replace([string][char]13,'') + [char]10)
     [IO.File]::WriteAllText("$dir\network-config", $network.Replace([string][char]13,'') + [char]10)
-    [IO.File]::WriteAllLines("$dir\meta-data", [string[]]@("instance-id: $($Node.VmId)",'local-hostname: phantom-node-01'))
+    [IO.File]::WriteAllLines("$dir\meta-data", [string[]]@("instance-id: $($Node.VmId)","local-hostname: $hostname"))
     if (!('PhantomIsoWriter' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;

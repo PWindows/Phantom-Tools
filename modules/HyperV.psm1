@@ -2,6 +2,8 @@ $ErrorActionPreference = 'Stop'
 Import-Module "$PSScriptRoot\Networking.psm1"
 . "$PSScriptRoot\..\provision\seed.ps1"
 $script:Name = 'Phantom-Node-01'
+Import-Module "$PSScriptRoot\Membrane.psm1"
+. "$PSScriptRoot\..\provision\membrane-host.ps1"
 
 function Enable-PhantomHyperV([string]$StateRoot) {
     $path = Join-Path $StateRoot hyperv.json
@@ -108,18 +110,19 @@ function ConvertTo-PhantomDiskFile([string]$temp) {
     $temp
 }
 
-function Assert-PhantomResources($Directory) {
+function Assert-PhantomResources($Directory,$MemoryProfile) {
+    $profile=Get-PhantomMemoryProfile $MemoryProfile
     $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1KB
-    if ($free -lt 10GB) { throw 'Free at least 10 GiB RAM for the 8 GiB VM and host headroom.' }
+    if ($free -lt ($profile.Startup+2GB)) { throw "Free at least $(2+$profile.Startup/1GB) GiB RAM for startup and host headroom." }
     $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Directory))
     if ($drive.AvailableFreeSpace -lt 20GB) { throw 'At least 20 GiB free space required. Monitor dynamic disk growth.' }
 }
 
-function Assert-PhantomDisk($Directory,$Role,$Id) {
-    $file = Join-Path $Directory "$Role.vhdx"
+function Assert-PhantomDisk($Directory,$Role,$Id,$Image) {
+    $file=Get-PhantomDiskPath $Directory $Role $Image
     $size = if ($Role -eq 'System') { 40GB } else { 128GB }
     $vhd = Get-VHD -Path $file
-    if (!$Id -or "$($vhd.DiskIdentifier)" -ne $Id -or $vhd.Size -ne $size -or $vhd.VhdType -ne 'Dynamic' -or $vhd.Path -ne $file) {
+    if (!$Id -or "$($vhd.DiskIdentifier)" -ne $Id -or $vhd.ParentPath -or $vhd.Size -ne $size -or $vhd.VhdType -ne 'Dynamic' -or $vhd.Path -ne $file) {
         throw "Unrecognized $Role VHDX. Refusing to continue."
     }
 }
@@ -136,17 +139,21 @@ function Get-PhantomVM([string]$StateRoot) {
     foreach ($lun in 0,1) {
         $role = @('System','Servers')[$lun]
         $disk = @($drives | Where-Object { $_.ControllerType -eq 'SCSI' -and $_.ControllerNumber -eq 0 -and $_.ControllerLocation -eq $lun })
-        if ($disk.Count -ne 1 -or $disk[0].Path -ne (Join-Path $node.Directory "$role.vhdx")) { throw "Unsafe SCSI LUN $lun." }
-        Assert-PhantomDisk $node.Directory $role $node.$role
+        if ($disk.Count -ne 1 -or $disk[0].Path -ne (Get-PhantomDiskPath $node.Directory $role $node.Image)) { throw "Unsafe SCSI LUN $lun." }
+        Assert-PhantomDisk $node.Directory $role $node.$role $node.Image
     }
     $adapters = @(Get-VMNetworkAdapter -VM $vm)
     if ($adapters.Count -ne 1 -or "$($adapters[0].SwitchId)" -ne $node.SwitchId) { throw 'Unexpected VM network adapter.' }
     $dvd = @(Get-VMDvdDrive -VM $vm)
-    $iso = Join-Path $StateRoot cidata.iso
-    if ($dvd.Count -ne 1 -or $dvd[0].Path -ne $iso -or (Get-FileHash -LiteralPath $iso).Hash -ne $node.Seed) {
+    $identity=Get-PhantomIdentityRoot $StateRoot $node
+    $iso = Join-Path $identity cidata.iso
+    if ($node.Image -and ($node.SeedDetached -or ($node.Detaching -and !$dvd.Count -and $vm.State -eq 'Off'))) {
+        if ($dvd.Count) {throw 'Seed drive must be removed after enrollment.'}
+    } elseif ($dvd.Count -ne 1 -or $dvd[0].Path -ne $iso -or (Get-FileHash -LiteralPath $iso).Hash -ne $node.Seed) {
         throw 'Unexpected VM seed or DVD attachment.'
     }
-    if ((Get-FileHash -LiteralPath "$StateRoot\known_hosts").Hash -ne $node.HostPin) { throw 'Pinned SSH identity changed.' }
+    if ((Get-FileHash -LiteralPath "$identity\known_hosts").Hash -ne $node.HostPin) { throw 'Pinned SSH identity changed.' }
+    Assert-PhantomMachine $vm $node.MemoryProfile
     $vm
 }
 
@@ -154,15 +161,16 @@ function Start-PhantomVM([string]$StateRoot) {
     $vm = Get-PhantomVM $StateRoot
     if (!$vm) { throw 'Install the managed VM first.' }
     $node = Get-Content -LiteralPath "$StateRoot\node.json" -Raw | ConvertFrom-Json
+    if ($node.Image -and $node.Detaching) {
+        if ($vm.State -ne 'Off' -or $node.SeedDetached) {throw 'Inconsistent seed retirement state.'}
+        Disconnect-MembraneSeed $StateRoot
+        return
+    }
     $network = Initialize-PhantomNetwork -StateRoot $StateRoot -CheckOnly
     if ($network.SwitchId -ne $node.SwitchId -or $network.Guest -ne $node.Guest) { throw 'Managed network changed.' }
     if ($vm.State -eq 'Running') { return }
     if ($vm.State -ne 'Off') { throw "Unsafe VM start state: $($vm.State)" }
-    Assert-PhantomResources $node.Directory
-    $firmware = Get-VMFirmware -VM $vm
-    if ($firmware.SecureBoot -ne 'On' -or $firmware.SecureBootTemplate -ne 'MicrosoftUEFICertificateAuthority' -or
-        $vm.MemoryStartup -ne 8GB -or $vm.DynamicMemoryEnabled -or $vm.ProcessorCount -ne 4 -or
-        $vm.AutomaticStartAction -ne 'Nothing' -or $vm.AutomaticStopAction -ne 'ShutDown') { throw 'VM configuration drift.' }
+    Assert-PhantomResources $node.Directory $node.MemoryProfile
     Start-VM -VM $vm | Out-Null
 }
 
@@ -180,6 +188,9 @@ function Install-PhantomVM {
     $dir = Join-Path $InstallRoot "HyperV\$script:Name"
     $node = if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Raw | ConvertFrom-Json }
     if ($node -and $node.Directory -ne $dir) { throw 'Cannot change the recorded VM directory.' }
+    $plan=if (Test-Path "$StateRoot\install.json") {Get-Content "$StateRoot\install.json" -Raw | ConvertFrom-Json}
+    if ($node) {Assert-MembraneCheckpoint $node $plan}
+    if ($plan.Image) {$null=Get-MembraneRelease $StateRoot $plan.Image}
     if ($node.Ready) { Start-PhantomVM $StateRoot; return }
     $existing = @(Get-VM | Where-Object Name -eq $script:Name)
     if ($existing.Count -or $node.VmId) {
@@ -187,12 +198,13 @@ function Install-PhantomVM {
             throw 'Missing, unowned or running VM during provisioning.'
         }
     }
-    Assert-PhantomResources $dir
+    Assert-PhantomResources $dir $plan.MemoryProfile
     if (!$node -and (Test-Path -LiteralPath $dir)) { throw "Unowned directory $dir" }
     $network = Initialize-PhantomNetwork -StateRoot $StateRoot
     if (!$node) {
         $node = [pscustomobject]@{
             Directory=$dir; Guest=$network.Guest; Gateway=$network.Gateway; SwitchId=$network.SwitchId
+            Image=$plan.Image; MemoryProfile=$plan.MemoryProfile; SeedDetached=$false; VolumeUuid=$null
             VmId=''; System=''; Servers=''; DiskIdentifier='hyperv-scsi0-lun1'; Seed=''; HostPin=''; Ready=$false
         }
         New-Item -ItemType Directory -Path $dir | Out-Null
@@ -200,25 +212,27 @@ function Install-PhantomVM {
     }
     if ($node.SwitchId -ne $network.SwitchId -or $node.Guest -ne $network.Guest) { throw 'Network ownership changed.' }
     foreach ($role in 'System','Servers') {
-        $file = Join-Path $dir "$role.vhdx"
+        $file=Get-PhantomDiskPath $dir $role $node.Image
         if (!$node.$role) {
             if (Test-Path -LiteralPath $file) { throw "Unowned disk $file" }
-            if ($role -eq 'System') { New-PhantomSystemDisk $StateRoot $file }
+            if ($role -eq 'System' -and $node.Image) { New-MembraneSystemDisk $StateRoot $node.Image $file }
+            elseif ($role -eq 'System') { New-PhantomSystemDisk $StateRoot $file }
             else { New-VHD -Path $file -Dynamic -SizeBytes 128GB | Out-Null }
             $node.$role = [string](Get-VHD -Path $file).DiskIdentifier
             Save-PhantomRecord $node $path
         }
-        Assert-PhantomDisk $dir $role $node.$role
+        Assert-PhantomDisk $dir $role $node.$role $node.Image
     }
     if (!$node.VmId) {
-        $vm = New-VM -Name $script:Name -Generation 2 -MemoryStartupBytes 8GB -NoVHD -SwitchName Phantom-Internal -Path $dir
+        $profile=Get-PhantomMemoryProfile $node.MemoryProfile
+        $vm = New-VM -Name $script:Name -Generation 2 -MemoryStartupBytes $profile.Startup -NoVHD -SwitchName Phantom-Internal -Path $dir
         $node.VmId = [string]$vm.Id
         Save-PhantomRecord $node $path
     } else { $vm = $existing[0] }
-    Set-VM -VM $vm -ProcessorCount 4 -StaticMemory -MemoryStartupBytes 8GB -AutomaticStartAction Nothing -AutomaticStopAction ShutDown -AutomaticCheckpointsEnabled $false
+    Set-PhantomMachine $vm $node.MemoryProfile
     foreach ($lun in 0,1) {
         $role = @('System','Servers')[$lun]
-        $file = Join-Path $dir "$role.vhdx"
+        $file=Get-PhantomDiskPath $dir $role $node.Image
         $drive = Get-VMHardDiskDrive -VM $vm -ControllerType SCSI -ControllerNumber 0 -ControllerLocation $lun
         if (!$drive) {
             Add-VMHardDiskDrive -VM $vm -ControllerType SCSI -ControllerNumber 0 -ControllerLocation $lun -Path $file
@@ -226,12 +240,14 @@ function Install-PhantomVM {
     }
     $os = Get-VMHardDiskDrive -VM $vm -ControllerType SCSI -ControllerNumber 0 -ControllerLocation 0
     Set-VMFirmware -VM $vm -EnableSecureBoot On -SecureBootTemplate MicrosoftUEFICertificateAuthority -FirstBootDevice $os
-    $iso = Join-Path $StateRoot cidata.iso
+    $identity=Get-PhantomIdentityRoot $StateRoot $node
+    if (!(Test-Path -LiteralPath $identity)) {New-Item -ItemType Directory -Path $identity | Out-Null}
+    $iso = Join-Path $identity cidata.iso
     if (!$node.Seed) {
         if (Test-Path -LiteralPath $iso) { throw 'Unowned CIDATA seed.' }
-        New-PhantomSeed $StateRoot $node $iso
+        New-PhantomSeed $identity $node $iso
         $node.Seed = (Get-FileHash -LiteralPath $iso).Hash
-        $node.HostPin = (Get-FileHash -LiteralPath "$StateRoot\known_hosts").Hash
+        $node.HostPin = (Get-FileHash -LiteralPath "$identity\known_hosts").Hash
         Save-PhantomRecord $node $path
     }
     if ((Get-FileHash -LiteralPath $iso).Hash -ne $node.Seed) { throw 'CIDATA changed.' }
@@ -243,4 +259,4 @@ function Install-PhantomVM {
     Start-PhantomVM $StateRoot
 }
 
-Export-ModuleMember -Function Enable-PhantomHyperV,Install-PhantomVM,Get-PhantomVM,Start-PhantomVM,Stop-PhantomVM
+Export-ModuleMember -Function Enable-PhantomHyperV,Install-PhantomVM,Get-PhantomVM,Start-PhantomVM,Stop-PhantomVM,Switch-MembraneDisk,Disconnect-MembraneSeed,Optimize-PhantomDisks,Remove-PreviousSystemDisk

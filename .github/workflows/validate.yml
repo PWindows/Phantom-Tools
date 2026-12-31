@@ -38,4 +38,5 @@ jobs:
           source "$RUNNER_TEMP/phantom-tests/bin/activate"
           python -m pip install PyYAML==6.0.3
           python tests/guest_checks.py
+          python -B tests/test_membrane_guest.py
           php tests/sqlite.php

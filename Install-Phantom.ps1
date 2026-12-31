@@ -3,10 +3,14 @@ param(
     [Parameter(ParameterSetName='Install')][ValidateSet('Existing','Fresh')][string]$Mode='Existing',
     [Parameter(Mandatory,ParameterSetName='Resume')][switch]$Resume,
     [ValidateSet('All','Panel','HyperV','VM','Integration','Validate')][string]$Stage='All',
-    [string]$InstallRoot
+    [string]$InstallRoot,
+    [string]$ImageDirectory,
+    [string]$ManifestSha256,
+    [string]$SignerFingerprint,
+    [ValidateSet('Static','Dynamic')][string]$MemoryProfile
 )
 $ErrorActionPreference='Stop'
-foreach ($module in 'Common','Panel','Diagnostics','Prerequisites','Wings','Registration') {
+foreach ($module in 'Common','Panel','Diagnostics','Prerequisites','Wings','Registration','Membrane') {
     Import-Module "$PSScriptRoot\modules\$module.psm1"
 }
 $state="$env:ProgramData\Phantom-Tools"
@@ -29,6 +33,19 @@ if ($plan) {
     if ($Mode -eq 'Fresh') { $plan.PanelRoot="$InstallRoot\Panel"; $plan.LocalRoot="$InstallRoot\Local" }
     $plan | Add-Member NoteProperty InstallRoot $InstallRoot
     $plan | Add-Member NoteProperty Completed @()
+}
+$new=!(Test-Path -LiteralPath $path)
+if (!$new) {
+    $savedNode=Read-PhantomJson "$state\node.json"
+    if ($savedNode) {Assert-MembraneCheckpoint $savedNode $plan}
+    elseif ($plan.Image -and 'VM' -in $plan.Completed) {throw 'Missing installed VM checkpoint.'}
+}
+if ($new -and $ImageDirectory) {
+    $ImageDirectory=(Resolve-Path -LiteralPath $ImageDirectory).ProviderPath
+    $null=Read-MembraneRelease $ImageDirectory $ManifestSha256 $SignerFingerprint
+    if (!$MemoryProfile) {$MemoryProfile='Static'}
+} elseif ($ImageDirectory -or $ManifestSha256 -or $SignerFingerprint -or $MemoryProfile) {
+    throw 'Set the full image selection only on first installation. Resume uses the recorded pins. Use Switch-PhantomImage.ps1 for an existing node.'
 }
 $stages=@('Panel','HyperV','VM','Integration','Validate')
 $todo=@($stages | Where-Object { if ($Stage -eq 'All') { $_ -notin $plan.Completed } else { $_ -eq $Stage } })
@@ -57,7 +74,14 @@ function Backup-Panel {
 }
 try {
     New-Item -ItemType Directory -Path "$state\logs" -Force | Out-Null
-    if (!(Test-Path $path)) { Write-PhantomJson $path $plan }
+    if ($new -and (Test-Path $path)) {throw 'A different installer created the checkpoint.'}
+    if ($new -and $ImageDirectory) {
+        $image=Save-MembraneRelease $state $ImageDirectory $ManifestSha256 $SignerFingerprint
+        $plan | Add-Member NoteProperty Image $image
+        $plan | Add-Member NoteProperty MemoryProfile $MemoryProfile
+    }
+    if ($plan.Image) {$null=Get-MembraneRelease $state $plan.Image}
+    if ($new) { Write-PhantomJson $path $plan }
     foreach ($step in $todo) {
         $index=[array]::IndexOf($stages,$step)
         if ($index -gt 0 -and $stages[$index-1] -notin $plan.Completed) { throw "Complete $($stages[$index-1]) first." }
