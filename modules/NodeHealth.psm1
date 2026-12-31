@@ -205,11 +205,11 @@ function Get-PhantomNodeHealth {
         Status = $guest.Status
         VmState = $vmState
         Image = [pscustomobject]@{
-            Version = if ($node.Image.Version -is [string] -and $node.Image.Version -cmatch '\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\z') { $node.Image.Version }
-            ManifestSha256 = if ($node.Image.ManifestSha256 -is [string] -and $node.Image.ManifestSha256 -match '\A[a-f0-9]{64}\z') { $node.Image.ManifestSha256 }
+            Version = $(if ($node.Image.Version -is [string] -and $node.Image.Version -cmatch '\A[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\z') { $node.Image.Version })
+            ManifestSha256 = $(if ($node.Image.ManifestSha256 -is [string] -and $node.Image.ManifestSha256 -match '\A[a-f0-9]{64}\z') { $node.Image.ManifestSha256 })
         }
         SecureBoot = [pscustomobject]$firmware
-        Kernel = if ($fields.kernel -cmatch '^\d[0-9A-Za-z._+~-]{0,95}$') { $fields.kernel }
+        Kernel = $(if ($fields.kernel -cmatch '^\d[0-9A-Za-z._+~-]{0,95}$') { $fields.kernel })
         PendingUpdates = ConvertTo-HealthCounter $fields.updates
         PendingUpdatesSource = 'CachedAptLists'
         Memory = [pscustomobject]$memory
