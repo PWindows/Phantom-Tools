@@ -61,7 +61,7 @@ Manually create each server, set positive CPU, memory and disk limits, configure
 
 ## Fresh installation on a separate PC
 
-Use Windows 11 Pro or Enterprise x64 with Git access to `PWindows/Phantom-Panel`. Choose one mode per state directory.
+Use a Hyper-V-capable Windows 10 (1809 / build 17763+) or Windows 11 x64 edition (Pro, Pro for Workstations, Pro Education, Education, Enterprise, Enterprise LTSC, Enterprise multi-session, or IoT Enterprise, including N and Evaluation variants; Home, S mode, and SE are excluded) with Git access to `PWindows/Phantom-Panel`. Choose one mode per state directory.
 
 ```powershell
 .\Install-Phantom.ps1 -Mode Fresh -WhatIf

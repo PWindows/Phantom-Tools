@@ -1,4 +1,52 @@
 $script:FreshPanelOrigin = 'https://github.com/PWindows/Phantom-Panel.git'
+# Win32_OperatingSystem.OperatingSystemSKU (PRODUCT_* constants from winnt.h)
+# for Hyper-V-capable Windows 10 (1809+) and Windows 11 x64 client editions (excluding Home, S, and SE).
+$script:MinimumFreshBuild = 17763
+$script:SupportedFreshSkus = [int[]]@(
+    4,   # PRODUCT_ENTERPRISE
+    27,  # PRODUCT_ENTERPRISE_N
+    48,  # PRODUCT_PROFESSIONAL
+    49,  # PRODUCT_PROFESSIONAL_N
+    72,  # PRODUCT_ENTERPRISE_EVALUATION
+    84,  # PRODUCT_ENTERPRISE_N_EVALUATION
+    121, # PRODUCT_EDUCATION
+    122, # PRODUCT_EDUCATION_N
+    125, # PRODUCT_ENTERPRISE_S (LTSC)
+    126, # PRODUCT_ENTERPRISE_S_N (LTSC N)
+    129, # PRODUCT_ENTERPRISE_S_EVALUATION (LTSC Eval)
+    130, # PRODUCT_ENTERPRISE_S_N_EVALUATION (LTSC N Eval)
+    138, # PRODUCT_PRO_SINGLE_LANGUAGE
+    139, # PRODUCT_PRO_CHINA
+    140, # PRODUCT_ENTERPRISE_SUBSCRIPTION
+    141, # PRODUCT_ENTERPRISE_SUBSCRIPTION_N
+    161, # PRODUCT_PRO_WORKSTATION
+    162, # PRODUCT_PRO_WORKSTATION_N
+    164, # PRODUCT_PRO_FOR_EDUCATION
+    165, # PRODUCT_PRO_FOR_EDUCATION_N
+    171, # PRODUCT_ENTERPRISEG
+    172, # PRODUCT_ENTERPRISEGN
+    175, # PRODUCT_SERVERRDSH (Enterprise multi-session)
+    188, # PRODUCT_IOTENTERPRISE
+    191, # PRODUCT_IOTENTERPRISES (IoT Enterprise LTSC)
+    205, # PRODUCT_IOTENTERPRISESK (IoT Enterprise LTSC Subscription)
+    206, # PRODUCT_IOTENTERPRISEK (IoT Enterprise Subscription)
+    207  # PRODUCT_IOTENTERPRISESEVAL (IoT Enterprise LTSC Eval)
+)
+
+function Test-FreshSupportedOS {
+    param($OperatingSystem)
+
+    if ($null -eq $OperatingSystem -or
+        [int]$OperatingSystem.BuildNumber -lt $script:MinimumFreshBuild -or
+        [int]$OperatingSystem.ProductType -ne 1) {
+        return $false
+    }
+    $sku = $OperatingSystem.OperatingSystemSKU
+    if ($null -ne $sku -and [int]$sku -in $script:SupportedFreshSkus) {
+        return $true
+    }
+    return $false
+}
 
 function Write-FreshFile {
     param([string]$Path, [string]$Content)
@@ -240,9 +288,8 @@ function Install-FreshPanel {
 
     $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
     if (-not [Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -or
-        [int]$os.BuildNumber -lt 22000 -or $os.ProductType -ne 1 -or
-        $os.Caption -notmatch '\b(?:Pro|Enterprise)\b') {
-        throw 'Fresh requires Windows 11 Pro or Enterprise x64 and a 64-bit PowerShell session.'
+        -not (Test-FreshSupportedOS $os)) {
+        throw 'Fresh requires a Hyper-V-capable Windows 10 (build 17763+/1809+) or Windows 11 x64 edition (Pro, Pro for Workstations, Pro Education, Education, Enterprise, Enterprise LTSC, Enterprise multi-session, or IoT Enterprise; N and Evaluation variants supported) and a 64-bit PowerShell session.'
     }
 
     $InstallRoot = [IO.Path]::GetFullPath($InstallRoot)

@@ -61,7 +61,27 @@ Describe 'Fresh Panel package verification' {
             $contents = [IO.File]::ReadAllText($environmentFile)
             $contents | Should -Match 'APP_KEY=base64:test-key-value'
             $contents | Should -Match 'APP_DEBUG=false'
+            $contents | Should -Match 'DB_CONNECTION=sqlite'
             ([regex]::Matches($contents, 'DB_CONNECTION=sqlite')).Count | Should -Be 1
+        }
+    }
+
+    It 'accepts Hyper-V-capable Windows 10 (1809+) and Windows 11 SKUs regardless of caption language and rejects unsupported editions' {
+        InModuleScope Prerequisites {
+            foreach ($sku in 4, 27, 48, 49, 72, 84, 121, 122, 125, 126, 129, 130, 138, 139, 140, 141, 161, 162, 164, 165, 171, 172, 175, 188, 191, 205, 206, 207) {
+                $os = [pscustomobject]@{ BuildNumber = 26300; ProductType = 1; OperatingSystemSKU = $sku; Caption = 'Localized Windows 11' }
+                Test-FreshSupportedOS $os | Should -BeTrue -Because "SKU $sku supports Hyper-V"
+            }
+            foreach ($build in 17763, 19044, 19045) {
+                Test-FreshSupportedOS ([pscustomobject]@{ BuildNumber = $build; ProductType = 1; OperatingSystemSKU = 48 }) | Should -BeTrue -Because "Windows 10 build $build supports OpenSSH Client and Hyper-V"
+            }
+            foreach ($sku in 98, 99, 100, 101, 127, 128, 202, 203) {
+                $os = [pscustomobject]@{ BuildNumber = 26300; ProductType = 1; OperatingSystemSKU = $sku; Caption = 'Microsoft Windows 11 Home' }
+                Test-FreshSupportedOS $os | Should -BeFalse -Because "SKU $sku is not supported"
+            }
+            Test-FreshSupportedOS ([pscustomobject]@{ BuildNumber = 17134; ProductType = 1; OperatingSystemSKU = 48 }) | Should -BeFalse
+            Test-FreshSupportedOS ([pscustomobject]@{ BuildNumber = 26100; ProductType = 3; OperatingSystemSKU = 48 }) | Should -BeFalse
+            Test-FreshSupportedOS ([pscustomobject]@{ BuildNumber = 26300; ProductType = 1; OperatingSystemSKU = $null }) | Should -BeFalse
         }
     }
 }
