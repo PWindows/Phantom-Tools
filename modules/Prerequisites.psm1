@@ -305,6 +305,17 @@ function Install-FreshPanel {
     $cache = Join-Path $StateRoot 'fresh-cache'
     foreach ($path in $stateFile, $panel, $local, $cache) { Assert-FreshOrdinaryPath $path }
 
+    $probe = Join-Path ([IO.Path]::GetTempPath()) "phantom-symlink-$([guid]::NewGuid().ToString('N'))"
+    try {
+        [IO.Directory]::CreateDirectory("$probe-target") | Out-Null
+        New-Item -ItemType SymbolicLink -Path $probe -Target "$probe-target" -ErrorAction Stop | Out-Null
+    } catch {
+        throw 'Symbolic link creation failed. Enable Developer Mode (Settings > System > For developers) or run from an elevated shell, then resume.'
+    } finally {
+        if ([IO.Directory]::Exists($probe)) { [IO.Directory]::Delete($probe) }
+        if ([IO.Directory]::Exists("$probe-target")) { [IO.Directory]::Delete("$probe-target") }
+    }
+
     $lockPath = Join-Path $StateRoot 'fresh-panel.lock'
     Assert-FreshOrdinaryPath $lockPath
     $lock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
@@ -413,6 +424,9 @@ echo App\Models\User::query()->cursor()->contains(
                     Invoke-FreshCommand $php @('artisan', 'p:user:make', '--admin=1') 'Creating the Fresh Panel administrator'
                 }
                 Set-FreshCheckpoint $state $stateFile 'AdminCreated'
+            }
+            if (-not [IO.Directory]::Exists((Join-Path $panel 'public/storage'))) {
+                Invoke-FreshCommand $php @('artisan', 'storage:link', '--no-interaction') 'Creating public storage link'
             }
             if (-not [IO.File]::Exists((Join-Path $panel 'public/build/manifest.json')) -or
                 -not [IO.Directory]::Exists((Join-Path $panel 'public/storage'))) {
