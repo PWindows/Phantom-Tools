@@ -354,7 +354,7 @@ function Install-FreshPanel {
         if ('PhpConfigured' -notin $state.Completed) {
             # The launcher invokes FastCGI without an explicit php.ini parameter.
             $ext = (Join-Path $phpRoot 'ext').Replace('\', '/')
-            $extensions = @('curl', 'fileinfo', 'gd', 'intl', 'mbstring', 'openssl', 'pdo_sqlite', 'sqlite3', 'zip')
+            $extensions = @('curl', 'fileinfo', 'gd', 'intl', 'mbstring', 'openssl', 'pdo_sqlite', 'sqlite3', 'zip', 'sodium')
             $ini = @("extension_dir=$([char]34)$ext$([char]34)", 'cgi.fix_pathinfo=0') + @($extensions | ForEach-Object { "extension=$_" })
             Write-FreshFile $phpIni ($ini -join [Environment]::NewLine)
             Set-FreshCheckpoint $state $stateFile 'PhpConfigured'
